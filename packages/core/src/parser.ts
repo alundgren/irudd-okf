@@ -78,7 +78,7 @@ export function parseConcept(bundle: string, file: string, raw: string): Concept
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       if (child.type !== 'link_open') continue;
-      const href = child.attrGet('href') ?? '';
+      const href = String(child.attrGet('href') ?? '');
       let label = '';
       for (let j = i + 1; j < children.length && children[j].type !== 'link_close'; j++) label += children[j].content;
       const resolved = resolveLink(file, href);

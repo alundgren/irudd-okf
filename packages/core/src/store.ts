@@ -3,8 +3,6 @@ import * as fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import MarkdownIt from 'markdown-it';
-import linkRule from 'markdown-it/lib/rules_inline/link.mjs';
-import referenceRule from 'markdown-it/lib/rules_block/reference.mjs';
 import { OkfError, type Bundle, type Concept, type ConceptSummary, type Diagnostic, type MemoryContext, type Store, type Operation, type WriteRequest, type DeleteRequest, type RenameRequest, type MutationResult, type RenamePreview, type RecallSelection, type StoreOptions } from './contracts.ts';
 import { operation, guarded, scan, hash, absent, cleanPath, withLock, recovery, atomicReplace, atomicCreate, readRaw } from './files.ts';
 import { decode, ApplySchema, ReviewSchema, TemplateSchema, WriteSchema, DeleteSchema, RenameSchema, RecallSchema, SearchOptionsSchema, GraphOptionsSchema } from './schemas.ts';
@@ -59,6 +57,11 @@ function rewriteLinks(raw: string, source: string, oldPath: string, newPath: str
   const prefix = raw.slice(0, prefixLength);
   raw = raw.slice(prefixLength);
   const md = new MarkdownIt();
+  const referenceEntry = md.block.ruler.__rules__.find(rule => rule.name === 'reference');
+  const linkEntry = md.inline.ruler.__rules__.find(rule => rule.name === 'link');
+  if (!referenceEntry || !linkEntry) throw new Error('markdown-it reference or link rule is unavailable.');
+  const referenceRule = referenceEntry.fn;
+  const linkRule = linkEntry.fn;
   const edits: Array<{ start: number; end: number; value: string }> = [];
   const original = md.helpers.parseLinkDestination;
   const transform = (destination: string) => {
@@ -82,16 +85,8 @@ function rewriteLinks(raw: string, source: string, oldPath: string, newPath: str
       if (result.ok) {
         const value = transform(result.str);
         if (value !== result.str) {
-          const positions: number[] = [];
-          let lineNumber = startLine;
-          for (const line of text.split('\n')) {
-            const start = state.bMarks[lineNumber] + state.tShift[lineNumber];
-            for (let index = 0; index < line.length; index++) positions.push(absolutePositions[start + index]);
-            positions.push(absolutePositions[state.eMarks[lineNumber]]);
-            lineNumber++;
-          }
           const angle = text[position] === '<';
-          captured.push({ start: positions[position + (angle ? 1 : 0)], end: positions[result.pos - (angle ? 1 : 0)], value });
+          captured.push({ start: absolutePositions[position + (angle ? 1 : 0)], end: absolutePositions[result.pos - (angle ? 1 : 0)], value });
         }
       }
       return result;
@@ -100,7 +95,7 @@ function rewriteLinks(raw: string, source: string, oldPath: string, newPath: str
     try { accepted = referenceRule(state, startLine, endLine, silent); } finally { md.helpers.parseLinkDestination = original; }
     if (accepted && !silent) edits.push(...captured);
     return accepted;
-  });
+  }, { alt: referenceEntry.alt });
   const tokens = md.parse(raw, {});
   const lines = raw.split(/(?<=\n)/);
   const offsets: number[] = [0];
@@ -135,7 +130,7 @@ function rewriteLinks(raw: string, source: string, oldPath: string, newPath: str
       try { accepted = linkRule(state, silent); } finally { md.helpers.parseLinkDestination = original; }
       if (accepted && !silent) edits.push(...captured);
       return accepted;
-    });
+    }, { alt: linkEntry.alt });
     md.inline.parse(token.content, md, {}, []);
   }
   md.helpers.parseLinkDestination = original;

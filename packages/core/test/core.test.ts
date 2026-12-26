@@ -143,6 +143,49 @@ describe('scope and safe mutations', () => {
     expect(from.raw).toContain('producer: "[metadata](old.md)"'); expect(from.raw).toContain('Plain old.md'); expect(from.raw).toContain('[code](old.md)');
     expect((await run(f.store.read('repo', 'nested/new.md'))).raw).toContain('[other](../other.md)');
   });
+  it('renames multi-line, angle-bracketed and CRLF reference definitions without offset drift', async () => {
+    const f = await fixture();
+    await f.write('old.md', document('Old'));
+    const raw = [
+      '---',
+      'type: Rule',
+      'title: Multiline refs',
+      '---',
+      '[first][a] [second][b] [third][multi line]',
+      '',
+      '  [a]:',
+      '    old.md "indented"',
+      '[b]:',
+      '  <old.md#sec>',
+      '  "title on next line"',
+      '[multi',
+      '  line]:',
+      '  old.md?x=1#part',
+      '',
+    ].join('\r\n');
+    await f.write('refs.md', raw);
+    const original = await run(f.store.read('repo', 'old.md'));
+    await run(f.store.rename({ bundle: 'repo', path: 'old.md', newPath: 'dir/moved.md', expectedHash: original.hash, updateLinks: true }));
+    const updated = await run(f.store.read('repo', 'refs.md'));
+    expect(updated.raw).toBe([
+      '---',
+      'type: Rule',
+      'title: Multiline refs',
+      '---',
+      '[first][a] [second][b] [third][multi line]',
+      '',
+      '  [a]:',
+      '    dir/moved.md "indented"',
+      '[b]:',
+      '  <dir/moved.md#sec>',
+      '  "title on next line"',
+      '[multi',
+      '  line]:',
+      '  dir/moved.md?x=1#part',
+      '',
+    ].join('\r\n'));
+    expect(updated.links.map(link => link.target)).toEqual(['dir/moved.md', 'dir/moved.md', 'dir/moved.md']);
+  });
   it('updates accepted Markdown links while preserving incomplete link syntax', async () => {
     const f = await fixture(); await f.write('old.md', document('Old'));
     const body = '[valid](old.md "title")\n[plain](old.md "unterminated)\n[second](old.md#section)\n[unfinished](old.md';
